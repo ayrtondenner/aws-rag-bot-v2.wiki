@@ -36,6 +36,18 @@ Documents can be indexed:
 - **Individually** via `/opensearch/index` with filename and content in the request body
 - **Via the agent** using the `opensearch_index_document` tool
 
+## Parallelism Strategy
+
+Bulk indexing uses `asyncio.gather()` with an `asyncio.Semaphore(max_concurrency)` to process multiple documents concurrently. This approach was chosen over alternatives for the following reasons:
+
+| Approach | Verdict | Rationale |
+|----------|---------|-----------|
+| **`asyncio.gather()` + semaphore** | **Chosen** | The work is I/O-bound (OpenSearch network calls). `index_document()` already uses `asyncio.to_thread()` internally, which offloads blocking I/O to real OS threads. `asyncio.gather()` is the natural async primitive — no new dependencies, minimal code change, and the semaphore caps concurrent requests to avoid overwhelming OpenSearch. |
+| `concurrent.futures.ThreadPoolExecutor` | Rejected | The service methods are already `async` and use `asyncio.to_thread()` internally. Wrapping them in an additional thread pool would create nested threading with no benefit and require restructuring the async interface. |
+| `concurrent.futures.ProcessPoolExecutor` | Rejected | Network I/O is not CPU-bound, so process-level parallelism is overkill. OpenSearch clients, boto3 sessions, and tqdm progress bars cannot be pickled across process boundaries. |
+
+**Key file**: `app/services/opensearch_service.py` — `bulk_index_documents()`
+
 ## Chunking Strategy
 
 Text splitting uses LangChain's `RecursiveCharacterTextSplitter`:
@@ -294,18 +306,6 @@ Pipeline names must match the constants in `app/services/opensearch_service.py`.
 Before indexing a document, `document_exists()` checks whether the filename already has chunks in the index. If it does, the indexing is skipped silently. This makes all index operations idempotent. The check works correctly during parallel bulk indexing — each document's existence check runs independently via `asyncio.to_thread()`.
 
 **Key file**: `app/services/opensearch_service.py` — `document_exists()`, `index_document()`, `bulk_index_documents()`
-
-## Parallelism Strategy
-
-Bulk indexing uses `asyncio.gather()` with an `asyncio.Semaphore(max_concurrency)` to process multiple documents concurrently. This approach was chosen over alternatives for the following reasons:
-
-| Approach | Verdict | Rationale |
-|----------|---------|-----------|
-| **`asyncio.gather()` + semaphore** | **Chosen** | The work is I/O-bound (OpenSearch network calls). `index_document()` already uses `asyncio.to_thread()` internally, which offloads blocking I/O to real OS threads. `asyncio.gather()` is the natural async primitive — no new dependencies, minimal code change, and the semaphore caps concurrent requests to avoid overwhelming OpenSearch. |
-| `concurrent.futures.ThreadPoolExecutor` | Rejected | The service methods are already `async` and use `asyncio.to_thread()` internally. Wrapping them in an additional thread pool would create nested threading with no benefit and require restructuring the async interface. |
-| `concurrent.futures.ProcessPoolExecutor` | Rejected | Network I/O is not CPU-bound, so process-level parallelism is overkill. OpenSearch clients, boto3 sessions, and tqdm progress bars cannot be pickled across process boundaries. |
-
-**Key file**: `app/services/opensearch_service.py` — `bulk_index_documents()`
 
 ## Notes
 
