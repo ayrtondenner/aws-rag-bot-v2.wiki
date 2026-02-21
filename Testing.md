@@ -2,20 +2,29 @@
 
 ## Running Tests
 
-Run all tests:
+### From a PowerShell terminal
 
-```bash
-pytest
+```powershell
+# Run all tests
+.\.venv\Scripts\pytest.exe tests/ -v
+
+# Run specific test files
+.\.venv\Scripts\pytest.exe tests/services/test_s3_service.py -v
+.\.venv\Scripts\pytest.exe tests/services/test_opensearch_service.py -v
+.\.venv\Scripts\pytest.exe tests/services/test_document_service.py -v
+.\.venv\Scripts\pytest.exe tests/routes/test_opensearch_routes.py -v
 ```
 
-Run specific test files:
+### From Claude Code / automated tools (bash shell on Windows)
+
+Direct `.exe` paths fail from a bash shell with DLL errors (exit code 3228369023). Use `conda run --prefix` instead, redirecting output to a file:
 
 ```bash
-pytest -q tests/services/test_s3_service.py
-pytest -q tests/services/test_opensearch_service.py
-pytest -q tests/services/test_document_service.py
-pytest -q tests/routes/test_opensearch_routes.py
+powershell.exe -NoProfile -Command "conda run --prefix '.venv' pytest tests/ -v 2>&1 | Out-File -FilePath 'test_results.txt' -Encoding utf8"
+# Then read test_results.txt for results
 ```
+
+See `docs/running-tests.md` for a full DO / DON'T reference.
 
 ## Test Structure
 
