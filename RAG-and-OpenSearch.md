@@ -32,7 +32,7 @@ flowchart LR
 The project includes **336 markdown files** in the `sagemaker-docs/` folder — AWS SageMaker CloudFormation resource definitions and service documentation. These serve as the default corpus for indexing and search.
 
 Documents can be indexed:
-- **In bulk** via the `/opensearch/index-local-docs` API endpoint (indexes all files in `sagemaker-docs/`, idempotent)
+- **In bulk** via the `/opensearch/index-local-docs` or `/opensearch/bulk-index` API endpoints — documents are indexed **in parallel** using `asyncio.gather()` with a configurable semaphore (`max_concurrency`, default 5). A `tqdm` progress bar is displayed in the server console during bulk operations. Already-indexed files are automatically skipped (idempotent).
 - **Individually** via `/opensearch/index` with filename and content in the request body
 - **Via the agent** using the `opensearch_index_document` tool
 
@@ -291,9 +291,9 @@ Pipeline names must match the constants in `app/services/opensearch_service.py`.
 
 ## Deduplication
 
-Before indexing a document, `document_exists()` checks whether the filename already has chunks in the index. If it does, the indexing is skipped silently. This makes all index operations idempotent.
+Before indexing a document, `document_exists()` checks whether the filename already has chunks in the index. If it does, the indexing is skipped silently. This makes all index operations idempotent. The check works correctly during parallel bulk indexing — each document's existence check runs independently via `asyncio.to_thread()`.
 
-**Key file**: `app/services/opensearch_service.py` — `document_exists()`, `index_document()`
+**Key file**: `app/services/opensearch_service.py` — `document_exists()`, `index_document()`, `bulk_index_documents()`
 
 ## Notes
 

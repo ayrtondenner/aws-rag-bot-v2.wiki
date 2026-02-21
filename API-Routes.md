@@ -9,8 +9,8 @@ Base path: `/opensearch`
 | Method | Path | Description | Query Params | Body |
 |--------|------|-------------|-------------|------|
 | POST | `/opensearch/index` | Index a single document (auto-chunks, skips if already indexed) | `chunk_size`, `chunk_overlap` | `{ "filename": "...", "content": "..." }` |
-| POST | `/opensearch/bulk-index` | Bulk-index multiple documents | — | `{ "documents": [...], "chunk_size": 500, "chunk_overlap": 50 }` |
-| POST | `/opensearch/index-local-docs` | Index all local `sagemaker-docs/` files (idempotent) | `chunk_size`, `chunk_overlap` | — |
+| POST | `/opensearch/bulk-index` | Bulk-index multiple documents in parallel (skips already-indexed files) | — | `{ "documents": [...], "chunk_size": 500, "chunk_overlap": 50, "max_concurrency": 5 }` |
+| POST | `/opensearch/index-local-docs` | Index all local `sagemaker-docs/` files in parallel (idempotent) | `chunk_size`, `chunk_overlap`, `max_concurrency` | — |
 | POST | `/opensearch/search` | Search documents (hybrid, text, or vector) | — | `{ "query": "...", "size": 10, "search_type": "hybrid" }` |
 | GET | `/opensearch/index/stats` | Get index statistics (doc count, status) | — | — |
 | GET | `/opensearch/documents` | List all indexed document filenames | — | — |
