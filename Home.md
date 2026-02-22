@@ -16,3 +16,4 @@ Welcome to the wiki for [aws-rag-bot-v2](https://github.com/ayrtondenner/aws-rag
 | [API Routes](API-Routes) | Full FastAPI route documentation, Swagger UI, error handling |
 | [Installation](Installation) | Environment setup, Conda, environment variables, running the application |
 | [Testing](Testing) | Test patterns, fake client pattern, running tests, writing new tests |
+| [Experiments](Experiments) | Search type comparison and reranking strategy experiments |
