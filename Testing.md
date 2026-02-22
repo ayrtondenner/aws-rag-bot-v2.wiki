@@ -33,9 +33,10 @@ tests/
 ├── conftest.py                    # Shared fixtures (FastAPI test app, TestClient)
 ├── services/
 │   ├── test_s3_service.py         # S3 service tests (fake async client)
-│   ├── test_opensearch_service.py # OpenSearch service tests (fake sync client)
-│   ├── test_document_service.py   # Document service tests
-│   └── test_hello_world.py        # Basic sanity test
+│   ├── test_opensearch_service.py       # OpenSearch service tests (fake sync client)
+│   ├── test_opensearch_setup_service.py # OpenSearch setup service tests (stub pattern)
+│   ├── test_document_service.py         # Document service tests
+│   └── test_hello_world.py              # Basic sanity test
 └── routes/
     ├── test_s3.py                 # S3 route tests
     ├── test_s3_routes.py          # Additional S3 route tests

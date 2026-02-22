@@ -23,7 +23,7 @@ graph TB
     subgraph FastAPI App :8000
         Routes["Routes\ns3 | document | opensearch"]
         ErrorHandlers["Error Handlers"]
-        Lifespan["Lifespan\nlogging, session, S3 setup"]
+        Lifespan["Lifespan\nlogging, session, S3 setup,\nOpenSearch setup"]
     end
 
     subgraph Service Layer
@@ -31,6 +31,7 @@ graph TB
         DocSvc["DocumentService\nLangChain"]
         OSSvc["OpenSearchService\nopensearch-py"]
         S3Setup["S3SetupService"]
+        OSSetup["OpenSearchSetupService"]
     end
 
     subgraph Config
@@ -71,7 +72,9 @@ graph TB
 
     Routes --> S3Svc & DocSvc & OSSvc
     Lifespan --> S3Setup
+    Lifespan --> OSSetup
     S3Setup --> S3Svc
+    OSSetup --> OSSvc & DocSvc
 
     S3Svc --> S3
     DocSvc --> BedrockEmbed
@@ -167,9 +170,10 @@ When the FastAPI app starts (`main.py`), the lifespan context manager runs the f
 
 1. **Logging initialization** — `_ensure_logging()` configures a consistent `%(levelname)s: %(message)s` format.
 2. **HTTP session creation** — Creates a singleton `aiohttp.ClientSession` stored on `app.state` for reuse across the app lifetime.
-3. **S3 bucket provisioning** — `S3SetupService.setup_bucket()` ensures the configured S3 bucket exists, creating it if absent (idempotent, region-aware).
-4. **Router registration** — S3, document, and OpenSearch routers are included on the app.
-5. **Error handler registration** — `register_error_handlers(app)` attaches service-error → HTTP-response mappings.
+3. **S3 bucket provisioning** — `S3SetupService.setup_bucket()` ensures the configured S3 bucket exists, creating it if absent (idempotent, region-aware). **Fatal on failure** — the app will not start without S3.
+4. **OpenSearch document indexing** — `OpenSearchSetupService.setup_index()` reads all local `sagemaker-docs/` files and bulk-indexes them into OpenSearch (idempotent — already-indexed documents are skipped). **Non-fatal on failure** — if OpenSearch is unreachable, the app logs a warning and continues. Documents can be indexed later via `POST /opensearch/index-local-docs`.
+5. **Router registration** — S3, document, and OpenSearch routers are included on the app.
+6. **Error handler registration** — `register_error_handlers(app)` attaches service-error → HTTP-response mappings.
 
 On shutdown, the aiohttp session is closed.
 
