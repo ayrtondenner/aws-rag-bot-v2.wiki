@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `experiments/` folder contains Jupyter notebooks for evaluating and comparing search strategies. These notebooks call the project's REST API (`POST /opensearch/search`) and do **not** modify any application code — they are purely observational.
+The `experiments/` folder contains Jupyter notebooks for evaluating and comparing search strategies. These notebooks call the project's REST API and do **not** modify any application code — they are purely observational. Experiments 1-2 are read-only; Experiments 3-4 temporarily modify the OpenSearch index (clearing and re-indexing with different parameters) but restore the default configuration at the end.
 
 All result sections are **placeholders** that will be updated after running the notebooks with the actual OpenSearch index populated with sagemaker-docs.
 
@@ -180,9 +180,121 @@ _To be filled after running the notebook._
 
 ---
 
+## Experiment 3: Chunking Strategy Comparison
+
+**Notebook:** `experiments/chunking_strategy_comparison.ipynb`
+
+### What It Tests
+
+Evaluates how chunk size and overlap parameters affect search result quality. The current system uses a fixed `chunk_size=500` and `chunk_overlap=50`. This experiment tests whether different configurations produce measurably different search results.
+
+### Phase 1: Chunk Size Comparison
+
+Tests three chunk sizes with proportional overlap (~10% of chunk size):
+
+| Configuration | chunk_size | chunk_overlap | Rationale |
+|---------------|-----------|---------------|-----------|
+| **Small** | 256 | 25 | Fine-grained chunks — more chunks per document, higher precision, but each chunk carries less context |
+| **Medium** | 512 | 50 | Close to current production setting (500/50) — balanced tradeoff |
+| **Large** | 1024 | 100 | Coarser chunks — fewer chunks per document, more context per chunk, but may dilute relevance |
+
+### Phase 2: Overlap Sensitivity
+
+For the best-performing chunk_size from Phase 1, tests four overlap values:
+
+| Overlap | % of chunk_size | Expected Effect |
+|---------|----------------|-----------------|
+| 0 | 0% | No redundancy — risk of losing context at chunk boundaries |
+| 50 | ~10% | Minimal overlap (current default) |
+| 100 | ~20% | Moderate overlap — more boundary context preserved |
+| 200 | ~40% | High overlap — significant chunk redundancy, larger index |
+
+### Methodology
+
+Each configuration requires a full delete-reindex-search cycle:
+1. Clear all documents from the index
+2. Re-index all sagemaker-docs with the new parameters
+3. Run 9 test queries (same as Experiment 1) using hybrid search
+4. Collect results for comparison
+
+Total runtime: ~20-30 minutes for all 7 configurations.
+
+### Metrics
+
+- **Chunk statistics**: Total chunks and average chunk size per configuration
+- **Jaccard Similarity**: Result set overlap between configurations (set-based)
+- **Rank-Biased Overlap (RBO)**: Position-weighted agreement between configurations (p=0.9)
+- **Score Distributions**: Relevance score comparison across configurations by query category
+
+### Results
+
+_To be filled after running the notebook._
+
+### Key Questions
+
+1. Does chunk size significantly affect search result quality for this corpus?
+2. Is the current chunk_size=500 near-optimal, or is there a clearly better option?
+3. How sensitive are results to overlap size?
+4. Do larger chunks improve results for conceptual queries at the expense of precise term matching?
+5. Should we update the default chunk_size and chunk_overlap?
+
+---
+
+## Experiment 4: Text Splitter Comparison
+
+**Notebook:** `experiments/text_splitter_comparison.ipynb`
+
+### What It Tests
+
+Compares different LangChain text splitting strategies for the markdown document corpus. The current system uses `RecursiveCharacterTextSplitter` with generic separators. Since all documents are markdown, markdown-aware splitters may produce higher-quality chunks.
+
+### Splitters Compared
+
+| Splitter | Approach | Key Difference |
+|----------|----------|---------------|
+| **RecursiveCharacterTextSplitter** (baseline) | Generic separators: `\n\n`, `\n`, ` `, `""` | Current production splitter |
+| **RecursiveCharacterTextSplitter (Markdown)** | Markdown-aware separators: headers, code fences, lists | Respects markdown structure in split decisions |
+| **MarkdownHeaderTextSplitter** | Splits on `#`/`##`/`###` headers, preserves hierarchy | Structurally-driven chunks with header context |
+
+### Two-Part Analysis
+
+**Part A — Local Chunk Analysis (no API needed):**
+- Chunk count per splitter across all documents
+- Chunk size distributions (histograms)
+- Example chunks from the same document under each splitter
+- Qualitative comparison of chunk boundaries
+
+**Part B — Search Quality Comparison:**
+- Each splitter's chunks are indexed into OpenSearch using a pre-chunked indexing approach (each chunk indexed as a separate document with `chunk_size=99999` to prevent re-splitting)
+- Same 6 test queries (from Experiment 2) run against each splitter's index
+- Search result quality compared across splitters
+
+### Metrics
+
+- **Chunk statistics**: Count, size distribution, min/max/std per splitter
+- **Jaccard Similarity**: Result set overlap between splitter results (by source filename)
+- **Rank-Biased Overlap (RBO)**: Position-weighted agreement between splitters
+- **Score Distributions**: Relevance scores per splitter
+- **Qualitative comparison**: Example chunk content from each splitter
+
+### Results
+
+_To be filled after running the notebook._
+
+### Key Questions
+
+1. Do markdown-aware splitters produce meaningfully different chunks for this corpus?
+2. Does the MarkdownHeaderTextSplitter's structural awareness improve search quality?
+3. Is there a clear winner, or are the differences marginal?
+4. Should the project switch from the generic RecursiveCharacterTextSplitter to a markdown-aware alternative?
+
+---
+
 ## Summary
 
 | Experiment | Notebook | Key Question |
 |------------|----------|-------------|
 | Search Type Comparison | `search_type_comparison.ipynb` | When does each search type (hybrid/text/vector) excel? |
 | Reranking Strategies | `reranking_strategies.ipynb` | Should we add post-retrieval reranking, and which strategy? |
+| Chunking Strategy | `chunking_strategy_comparison.ipynb` | What chunk size and overlap produce the best search results? |
+| Text Splitter Comparison | `text_splitter_comparison.ipynb` | Should we use a markdown-aware splitter instead of the generic one? |
