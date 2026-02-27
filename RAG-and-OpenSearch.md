@@ -83,8 +83,11 @@ The OpenSearch **ingest pipeline** automatically generates embeddings during ind
 
 ## OpenSearch Index Setup
 
-> These are one-time setup commands to run in **OpenSearch Dashboard → Dev Tools**.
-> Also available in `docs/opensearch_index_setup.md`.
+> **Recommended**: Use the automated setup script `scripts/setup_opensearch.py` which handles the entire process — IAM roles, AOSS policies, collection creation, ML connector, pipelines, and index — in a single idempotent run. See `docs/opensearch_index_setup.md` for full details.
+>
+> The manual Dashboard Dev Tools commands are preserved below as a reference.
+
+> **Prerequisites**: Before creating the index, the IAM connector role, AOSS encryption/network/data access policies, and the collection must exist. The setup script handles these automatically. For a deep dive on the permissions model, see `docs/opensearch-aoss-permissions-summary.md`.
 
 ### 1. Create the ML Connector (Bedrock Titan Embed V2)
 

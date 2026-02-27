@@ -68,7 +68,17 @@ AWS credentials can be provided via:
 
 ## OpenSearch One-Time Setup
 
-Before using search and indexing features, the OpenSearch index, pipelines, and ML connector must be created. See [RAG and OpenSearch — OpenSearch Index Setup](RAG-and-OpenSearch#opensearch-index-setup) for the complete step-by-step instructions.
+Before using search and indexing features, the OpenSearch infrastructure must be provisioned (IAM roles, AOSS policies, collection, ML connector, pipelines, and index).
+
+**Automated (recommended):**
+
+```bash
+conda run --prefix .venv python scripts/setup_opensearch.py
+```
+
+The script handles the entire setup end-to-end and is idempotent (safe to re-run). See `docs/opensearch_index_setup.md` for configuration options and troubleshooting.
+
+**Manual:** See [RAG and OpenSearch — OpenSearch Index Setup](RAG-and-OpenSearch#opensearch-index-setup) for Dashboard Dev Tools commands.
 
 ## Running the Application
 

@@ -146,8 +146,9 @@ graph TB
 │   └── reranking_strategies.ipynb   # Experiment 2: reranking strategies
 ├── plans/                            # Planning/prompt documents
 ├── scripts/                          # Utility/smoke-test scripts
+│   └── setup_opensearch.py           # Automated AOSS infrastructure setup (IAM, policies, collection, index)
 ├── docs/
-│   └── opensearch_index_setup.md     # Dashboard Dev Tools commands for one-time OpenSearch setup
+│   └── opensearch_index_setup.md     # OpenSearch setup guide (automated + manual reference)
 ├── wiki/                             # GitHub Wiki (git submodule)
 ├── main.py                           # FastAPI app entry point (lifespan, routers)
 └── environment.yml                   # Conda environment definition
