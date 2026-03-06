@@ -4,7 +4,7 @@
 
 - **Python 3.11**
 - **Conda** (Miniconda or Anaconda)
-- **AWS account** with access to S3, Bedrock, and OpenSearch Serverless
+- **AWS account** with access to S3, Bedrock, and Lambda
 - **AWS CLI** configured with credentials (explicit keys, named profile, or instance role)
 
 ## Clone the Repository
@@ -38,7 +38,7 @@ conda env create -f environment.yml
 conda activate aws-rag-bot
 ```
 
-This installs Python 3.11 and all required packages including FastAPI, LangChain, Google ADK, FastMCP, aioboto3, opensearch-py, pytest, and more.
+This installs Python 3.11 and all required packages including FastAPI, LangChain, Google ADK, FastMCP, aioboto3, faiss-cpu, rank-bm25, pytest, and more.
 
 ## Environment Variables
 
@@ -49,11 +49,12 @@ Create a `.env` file (see `.env.example` for reference) with the required variab
 | `S3_BUCKET_NAME` | Yes | — | Default S3 bucket name |
 | `AWS_REGION` / `AWS_DEFAULT_REGION` | No | — | AWS region |
 | `S3_ENDPOINT_URL` | No | — | Custom S3 endpoint (e.g. LocalStack) |
-| `OPENSEARCH_ENDPOINT` | Yes | — | OpenSearch Serverless collection endpoint URL |
-| `OPENSEARCH_INDEX_NAME` | Yes | — | OpenSearch index name |
-| `OPENSEARCH_REGION` | No | Falls back to `AWS_REGION` | Region for OpenSearch SigV4 signing |
-| `OPENSEARCH_SERVICE_NAME` | No | `aoss` | OpenSearch service name for SigV4 |
-| `OPENSEARCH_TIMEOUT_SECONDS` | No | `30` | OpenSearch client timeout |
+| `SEARCH_LAMBDA_FUNCTION_NAME` | Yes | `ragbot-search` | Lambda function name for search |
+| `SEARCH_INDEX_BUCKET` | Yes | — | S3 bucket for FAISS/BM25 index artifacts |
+| `SEARCH_INDEX_PREFIX` | No | `search-index/` | S3 key prefix for index artifacts |
+| `BM25_WEIGHT` | No | `0.3` | BM25 score weight in hybrid fusion |
+| `VECTOR_WEIGHT` | No | `0.7` | Vector score weight in hybrid fusion |
+| `SEARCH_LAMBDA_TIMEOUT_SECONDS` | No | `30` | Lambda invoke timeout |
 | `BEDROCK_EMBEDDING_MODEL_ID` | Yes | — | Embedding model (e.g. `amazon.titan-embed-text-v2:0`) |
 | `BEDROCK_EMBEDDING_DIM` | No | `1024` | Embedding vector dimensions |
 | `BEDROCK_INFERENCE_PROFILE_ID` | No | `global.anthropic.claude-sonnet-4-20250514-v1:0` | LLM inference profile |
@@ -66,19 +67,27 @@ AWS credentials can be provided via:
 - Named profile: `AWS_PROFILE`
 - Instance role / SSO (auto-detected by boto3)
 
-## OpenSearch One-Time Setup
+## Search Infrastructure Setup
 
-Before using search and indexing features, the OpenSearch infrastructure must be provisioned (IAM roles, AOSS policies, collection, ML connector, pipelines, and index).
+Before using search and indexing features, the Lambda function and index artifacts must be provisioned.
 
-**Automated (recommended):**
+### Option A: Terraform (recommended)
 
 ```bash
-conda run --prefix .venv python scripts/setup_opensearch.py
+cd infra
+terraform init
+terraform apply -var="index_bucket_name=your-bucket-name"
 ```
 
-The script handles the entire setup end-to-end and is idempotent (safe to re-run). See `docs/opensearch_index_setup.md` for configuration options and troubleshooting.
+This creates the S3 bucket, IAM role, and Lambda function. Then build and upload the search index:
 
-**Manual:** See [RAG and OpenSearch — OpenSearch Index Setup](RAG-and-OpenSearch#opensearch-index-setup) for Dashboard Dev Tools commands.
+```bash
+conda run --prefix .venv python scripts/build_search_index.py --deploy-lambda
+```
+
+### Option B: Automatic at startup
+
+The app's `SearchSetupService` checks if the Lambda and artifacts exist at startup and attempts to create them if missing. This requires appropriate IAM permissions.
 
 ## Running the Application
 

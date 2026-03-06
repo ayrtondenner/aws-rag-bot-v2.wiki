@@ -2,14 +2,14 @@
 
 ## Overview
 
-The `experiments/` folder contains Jupyter notebooks for evaluating and comparing search strategies. These notebooks call the project's REST API and do **not** modify any application code — they are purely observational. Experiments 1-2 are read-only; Experiments 3-4 temporarily modify the OpenSearch index (clearing and re-indexing with different parameters) but restore the default configuration at the end.
+The `experiments/` folder contains Jupyter notebooks for evaluating and comparing search strategies. These notebooks call the project's REST API and do **not** modify any application code — they are purely observational. Experiments 1-2 are read-only; Experiments 3-4 temporarily modify the search index (clearing and re-indexing with different parameters) but restore the default configuration at the end.
 
-All result sections are **placeholders** that will be updated after running the notebooks with the actual OpenSearch index populated with sagemaker-docs.
+All result sections are **placeholders** that will be updated after running the notebooks with the actual search index populated with sagemaker-docs.
 
 ## Prerequisites
 
 - FastAPI server running on `localhost:8000`
-- OpenSearch index populated with sagemaker-docs (336 documents)
+- Search index populated with sagemaker-docs (336 documents)
 - Additional Python packages:
 
 ```bash
@@ -41,16 +41,16 @@ Compares the three search types supported by the project — **hybrid**, **text*
 | Category | Example Query | Expected Winner | Rationale |
 |----------|--------------|-----------------|-----------|
 | **Exact technical terms** | `"RetainAllVariantProperties"` | Text (BM25) | BM25 matches exact tokens directly; embeddings dilute rare technical identifiers |
-| **Conceptual / semantic** | `"How do I make sure my notebook isn't exposed to the internet?"` | Vector (Neural) | No exact token overlap with documents; embeddings capture meaning |
+| **Conceptual / semantic** | `"How do I make sure my notebook isn't exposed to the internet?"` | Vector | No exact token overlap with documents; embeddings capture meaning |
 | **Mixed terms + concepts** | `"What IAM permissions does an execution role need to run a training job?"` | Hybrid | Contains precise terms that anchor the domain + conceptual framing |
 
 ### Search Types Explained
 
 | Search Type | Mechanism | Strengths | Weaknesses |
 |-------------|-----------|-----------|------------|
-| **Text (BM25)** | Term-frequency matching via `multi_match` on `filename` + `content` | Fast, excellent for exact keyword matches, well-understood scoring | Misses semantically similar content, no understanding of meaning |
-| **Vector (Neural)** | Embedding similarity search via ML Connector → Titan V2 on `content_embedding` | Captures semantic meaning, handles paraphrasing and conceptual queries | May dilute rare technical terms, requires embedding infrastructure |
-| **Hybrid** | Combines both via search pipeline: min_max normalization + arithmetic_mean [0.3 BM25, 0.7 neural] | Best of both worlds — combines keyword precision with semantic understanding | Weights are static (not query-dependent), adds pipeline complexity |
+| **Text (BM25)** | Term-frequency matching on tokenized content | Fast, excellent for exact keyword matches, well-understood scoring | Misses semantically similar content, no understanding of meaning |
+| **Vector** | Embedding similarity search via FAISS (cosine similarity on L2-normalized vectors) | Captures semantic meaning, handles paraphrasing and conceptual queries | May dilute rare technical terms, requires embedding infrastructure |
+| **Hybrid** | Combines both via fusion: min_max normalization + arithmetic_mean [0.3 BM25, 0.7 vector] | Best of both worlds — combines keyword precision with semantic understanding | Weights are static (not query-dependent), adds complexity |
 
 ### Metrics
 
@@ -67,7 +67,7 @@ _To be filled after running the notebook._
 
 1. Which search type produced the most relevant results for each query category?
 2. How much overlap exists between search types?
-3. Are the current hybrid weights (0.3 BM25, 0.7 neural) appropriate?
+3. Are the current hybrid weights (0.3 BM25, 0.7 vector) appropriate?
 4. Should hybrid remain the default, or should users be able to select search type?
 
 ---
@@ -78,19 +78,19 @@ _To be filled after running the notebook._
 
 ### What It Tests
 
-Compares four post-retrieval reranking strategies applied to hybrid search results. The current system performs **no reranking** — results are returned directly from OpenSearch's search pipeline. This experiment evaluates whether adding a reranking step improves result quality and at what cost.
+Compares four post-retrieval reranking strategies applied to hybrid search results. The current system performs **no reranking** — results are returned directly from the search pipeline. This experiment evaluates whether adding a reranking step improves result quality and at what cost.
 
 ### Strategy 1: No Reranking (Baseline)
 
-The current production behavior. OpenSearch's search pipeline combines BM25 and neural scores:
+The current production behavior. The search pipeline combines BM25 and vector scores:
 
 1. **Normalization**: `min_max` — scales each score set to [0, 1]
-2. **Combination**: `arithmetic_mean` with weights `[0.3, 0.7]` — 30% BM25 + 70% neural
+2. **Combination**: `arithmetic_mean` with weights `[0.3, 0.7]` — 30% BM25 + 70% vector
 
 | Aspect | Details |
 |--------|---------|
 | **Quality** | Moderate — simple weighted average |
-| **Latency** | Lowest — single OpenSearch call |
+| **Latency** | Lowest — single Lambda call |
 | **Cost** | Free |
 | **Complexity** | None |
 
@@ -101,7 +101,7 @@ Retrieves text and vector results separately, then fuses using the RRF formula: 
 | Aspect | Details |
 |--------|---------|
 | **Quality** | Moderate+ — robust to score scale differences |
-| **Latency** | Low — two OpenSearch calls + arithmetic |
+| **Latency** | Low — two Lambda calls + arithmetic |
 | **Cost** | Free |
 | **Complexity** | Low — pure algorithm, no model |
 | **Parameters** | k=60 (standard default) |
@@ -265,7 +265,7 @@ Compares different LangChain text splitting strategies for the markdown document
 - Qualitative comparison of chunk boundaries
 
 **Part B — Search Quality Comparison:**
-- Each splitter's chunks are indexed into OpenSearch using a pre-chunked indexing approach (each chunk indexed as a separate document with `chunk_size=99999` to prevent re-splitting)
+- Each splitter's chunks are indexed using a pre-chunked indexing approach (each chunk indexed as a separate document with `chunk_size=99999` to prevent re-splitting)
 - Same 6 test queries (from Experiment 2) run against each splitter's index
 - Search result quality compared across splitters
 

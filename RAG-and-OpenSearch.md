@@ -1,8 +1,10 @@
-# RAG and OpenSearch
+# RAG and Search
 
 ## Overview
 
-This project implements a **Retrieval-Augmented Generation (RAG)** pipeline that ingests documents, splits them into chunks, generates vector embeddings, and indexes them into Amazon OpenSearch Serverless for hybrid retrieval (BM25 text matching + neural vector search).
+This project implements a **Retrieval-Augmented Generation (RAG)** pipeline that ingests documents, splits them into chunks, generates vector embeddings, and indexes them for hybrid retrieval (BM25 text matching + FAISS vector search) via an AWS Lambda function.
+
+> **Historical note:** This project originally used Amazon OpenSearch Serverless for hybrid search. Due to its high idle cost (~US$536/month), the infrastructure was migrated to Lambda + FAISS + BM25 + S3 (~US$0.05/month). See [docs/opensearch-alternatives-comparison.md](../docs/opensearch-alternatives-comparison.md) and the [Terraform implementation analysis](https://github.com/ayrtondenner/aws-rag-bot-v2/pull/12) for the full evaluation.
 
 ## RAG Pipeline
 
@@ -11,20 +13,20 @@ flowchart LR
     subgraph Ingest
         Doc["Document\n(markdown)"]
         Chunk["Chunking\n500 chars / 50 overlap"]
-        Embed["Ingest Pipeline\nTitan V2 auto-embed"]
-        Index["OpenSearch Index\nsagemaker-docs"]
+        Embed["Bedrock\nTitan V2 embed"]
+        Index["FAISS + BM25\nartifacts in S3"]
     end
 
     subgraph Search
         Query["User Query"]
-        Hybrid["Hybrid Query\nBM25 + Neural"]
-        Pipeline["Search Pipeline\nmin_max + arithmetic_mean\n0.3 / 0.7 weights"]
+        Lambda["Lambda Function\nFAISS + BM25"]
+        Fusion["Hybrid Fusion\nmin_max + arithmetic_mean\n0.3 / 0.7 weights"]
         Results["Ranked Results"]
     end
 
     Doc --> Chunk --> Embed --> Index
-    Query --> Hybrid --> Pipeline --> Results
-    Index -.-> Pipeline
+    Query --> Lambda --> Fusion --> Results
+    Index -.-> Lambda
 ```
 
 ## Document Corpus
@@ -32,9 +34,9 @@ flowchart LR
 The project includes **336 markdown files** in the `sagemaker-docs/` folder — AWS SageMaker CloudFormation resource definitions and service documentation. These serve as the default corpus for indexing and search.
 
 Documents can be indexed:
-- **In bulk** via the `/opensearch/index-local-docs` or `/opensearch/bulk-index` API endpoints — documents are indexed **in parallel** using `asyncio.gather()` with a configurable semaphore (`max_concurrency`, default 5). A `tqdm` progress bar is displayed in the server console during bulk operations. Already-indexed files are automatically skipped (idempotent).
-- **Individually** via `/opensearch/index` with filename and content in the request body
-- **Via the agent** using the `opensearch_index_document` tool
+- **In bulk** via the `/search/index-local-docs` or `/search/bulk-index` API endpoints — documents are indexed **in parallel** using `asyncio.gather()` with a configurable semaphore (`max_concurrency`, default 5). A `tqdm` progress bar is displayed in the server console during bulk operations. Already-indexed files are automatically skipped (idempotent).
+- **Individually** via `/search/index` with filename and content in the request body
+- **Via the agent** using the `search_index_document` tool
 
 ## Parallelism Strategy
 
@@ -42,11 +44,11 @@ Bulk indexing uses `asyncio.gather()` with an `asyncio.Semaphore(max_concurrency
 
 | Approach | Verdict | Rationale |
 |----------|---------|-----------|
-| **`asyncio.gather()` + semaphore** | **Chosen** | The work is I/O-bound (OpenSearch network calls). `index_document()` already uses `asyncio.to_thread()` internally, which offloads blocking I/O to real OS threads. `asyncio.gather()` is the natural async primitive — no new dependencies, minimal code change, and the semaphore caps concurrent requests to avoid overwhelming OpenSearch. |
+| **`asyncio.gather()` + semaphore** | **Chosen** | The work is I/O-bound (Lambda network calls). `index_document()` already uses `asyncio.to_thread()` internally, which offloads blocking I/O to real OS threads. `asyncio.gather()` is the natural async primitive — no new dependencies, minimal code change, and the semaphore caps concurrent requests to avoid overwhelming the Lambda function. |
 | `concurrent.futures.ThreadPoolExecutor` | Rejected | The service methods are already `async` and use `asyncio.to_thread()` internally. Wrapping them in an additional thread pool would create nested threading with no benefit and require restructuring the async interface. |
-| `concurrent.futures.ProcessPoolExecutor` | Rejected | Network I/O is not CPU-bound, so process-level parallelism is overkill. OpenSearch clients, boto3 sessions, and tqdm progress bars cannot be pickled across process boundaries. |
+| `concurrent.futures.ProcessPoolExecutor` | Rejected | Network I/O is not CPU-bound, so process-level parallelism is overkill. boto3 sessions and tqdm progress bars cannot be pickled across process boundaries. |
 
-**Key file**: `app/services/opensearch_service.py` — `bulk_index_documents()`
+**Key file**: `app/services/search_service.py` — `bulk_index_documents()`
 
 ## Chunking Strategy
 
@@ -63,211 +65,34 @@ Both parameters are configurable via API query parameters or request body fields
 
 ## Embedding
 
-### Client-Side (API)
-
 `DocumentService.embed_text()` generates embeddings using LangChain's `BedrockEmbeddings` wrapper:
 
 - Model: **Amazon Titan Text Embeddings V2** (`amazon.titan-embed-text-v2:0`)
 - Dimensions: **1024** (configurable via `BEDROCK_EMBEDDING_DIM`)
 - Supports both `langchain_aws` and `langchain_community` providers (automatic fallback)
 
-### Server-Side (ML Connector)
-
-The OpenSearch **ingest pipeline** automatically generates embeddings during indexing:
-
-- ML Connector calls Bedrock Titan V2 via SigV4-signed requests
-- Maps the `content` field to `content_embedding` automatically
-- No client-side embedding call needed when using the ingest pipeline
+The Lambda function also generates embeddings directly via the Bedrock `InvokeModel` API when processing search queries and indexing documents.
 
 **Key file**: `app/services/document_service.py` — `embed_text()` and `_get_bedrock_embeddings_client()`
 
-## OpenSearch Index Setup
+## Search Index Architecture
 
-> **Recommended**: Use the automated setup script `scripts/setup_opensearch.py` which handles the entire process — IAM roles, AOSS policies, collection creation, ML connector, pipelines, and index — in a single idempotent run. See `docs/opensearch_index_setup.md` for full details.
->
-> The manual Dashboard Dev Tools commands are preserved below as a reference.
+The search index consists of three artifacts stored in S3:
 
-> **Prerequisites**: Before creating the index, the IAM connector role, AOSS encryption/network/data access policies, and the collection must exist. The setup script handles these automatically. For a deep dive on the permissions model, see `docs/opensearch-aoss-permissions-summary.md`.
+| Artifact | Format | Purpose |
+|----------|--------|---------|
+| `faiss.index` | FAISS IndexFlatIP | Inner product on L2-normalized vectors (cosine similarity) |
+| `corpus.pkl` | Pickled list of dicts | Document metadata: `{doc_id, filename, content}` per chunk |
+| `bm25.pkl` | Pickled BM25Okapi | Tokenized corpus for BM25 lexical scoring |
 
-### 1. Create the ML Connector (Bedrock Titan Embed V2)
+These artifacts are loaded by the Lambda function at invocation time and cached in `/tmp/` for warm invocations.
 
-```json
-POST /_plugins/_ml/connectors/_create
-{
-  "name": "Amazon Bedrock - Titan Embed v2",
-  "description": "Connector for Amazon Titan Text Embeddings V2 via Bedrock",
-  "version": 1,
-  "protocol": "aws_sigv4",
-  "parameters": {
-    "region": "us-west-2",
-    "service_name": "bedrock"
-  },
-  "credential": {
-    "roleArn": "arn:aws:iam::916475406025:role/opensearch-bedrock-connector-role"
-  },
-  "actions": [
-    {
-      "action_type": "predict",
-      "method": "POST",
-      "url": "https://bedrock-runtime.us-west-2.amazonaws.com/model/amazon.titan-embed-text-v2:0/invoke",
-      "headers": {
-        "content-type": "application/json",
-        "x-amz-content-sha256": "required"
-      },
-      "request_body": "{ \"inputText\": \"${parameters.inputText}\" }",
-      "pre_process_function": "\n    StringBuilder builder = new StringBuilder();\n    builder.append(\"{\" );\n    builder.append(\"\\\"parameters\\\":{\" );\n    builder.append(\"\\\"inputText\\\":\\\"\" );\n    builder.append(params.text_docs[0]);\n    builder.append(\"\\\"\" );\n    builder.append(\"}\" );\n    builder.append(\"}\" );\n    def result = builder.toString();\n    return result;\n  ",
-      "post_process_function": "\n    def name = \"sentence_embedding\";\n    def dataType = \"FLOAT32\";\n    if (params.embedding != null) {\n      def shape = [params.embedding.length];\n      def json = \"{\" +\n        \"\\\"name\\\":\\\"\" + name + \"\\\",\" +\n        \"\\\"data_type\\\":\\\"\" + dataType + \"\\\",\" +\n        \"\\\"shape\\\":\" + shape + \",\" +\n        \"\\\"data\\\":\" + params.embedding +\n        \"}\";\n      return json;\n    }\n    return \"{\\\"error\\\":\\\"No embedding returned\\\"}\";\n  "
-    }
-  ]
-}
-```
+### Building the Index
 
-> Save the `connector_id` from the response.
+Two methods are available:
 
-### 2. Register the Model
-
-Replace `<CONNECTOR_ID>` with the value from step 1.
-
-```json
-POST /_plugins/_ml/models/_register
-{
-  "name": "Bedrock Titan Embed v2",
-  "function_name": "remote",
-  "description": "Titan Text Embedding V2 via Bedrock connector",
-  "connector_id": "<CONNECTOR_ID>"
-}
-```
-
-> Save the `model_id` from the response.
-
-### 3. Deploy the Model
-
-Replace `<MODEL_ID>` with the value from step 2.
-
-```json
-POST /_plugins/_ml/models/<MODEL_ID>/_deploy
-```
-
-Verify deployment:
-
-```json
-GET /_plugins/_ml/models/<MODEL_ID>
-```
-
-You should see `"model_state": "DEPLOYED"`.
-
-### 4. Create the Ingest Pipeline
-
-Replace `<MODEL_ID>` with the value from step 2.
-
-```json
-PUT /_ingest/pipeline/sagemaker-docs-ingest-pipeline
-{
-  "description": "Embeds the 'content' field using Titan Embed v2",
-  "processors": [
-    {
-      "text_embedding": {
-        "model_id": "<MODEL_ID>",
-        "field_map": {
-          "content": "content_embedding"
-        }
-      }
-    }
-  ]
-}
-```
-
-### 5. Create the Search Pipeline
-
-```json
-PUT /_search/pipeline/sagemaker-docs-search-pipeline
-{
-  "description": "Normalisation + weighted combination for hybrid search",
-  "phase_results_processors": [
-    {
-      "normalization-processor": {
-        "normalization": {
-          "technique": "min_max"
-        },
-        "combination": {
-          "technique": "arithmetic_mean",
-          "parameters": {
-            "weights": [0.3, 0.7]
-          }
-        }
-      }
-    }
-  ]
-}
-```
-
-> Weights: `0.3` for BM25 (text), `0.7` for neural (vector). Adjust as needed.
-
-### 6. Create the Index
-
-```json
-PUT /sagemaker-docs
-{
-  "settings": {
-    "index": {
-      "knn": true,
-      "default_pipeline": "sagemaker-docs-ingest-pipeline"
-    }
-  },
-  "mappings": {
-    "properties": {
-      "filename": {
-        "type": "keyword"
-      },
-      "content": {
-        "type": "text",
-        "analyzer": "standard"
-      },
-      "content_embedding": {
-        "type": "knn_vector",
-        "dimension": 1024,
-        "method": {
-          "engine": "faiss",
-          "space_type": "l2",
-          "name": "hnsw",
-          "parameters": {}
-        }
-      }
-    }
-  }
-}
-```
-
-### 7. Verify
-
-Test the ingest pipeline by indexing a document:
-
-```json
-POST /sagemaker-docs/_doc
-{
-  "filename": "test-doc.md",
-  "content": "Amazon SageMaker is a fully managed machine learning service."
-}
-```
-
-Retrieve it and confirm `content_embedding` was populated:
-
-```json
-GET /sagemaker-docs/_search
-{
-  "query": { "match_all": {} },
-  "size": 1
-}
-```
-
-Clean up:
-
-```json
-POST /sagemaker-docs/_delete_by_query
-{
-  "query": { "term": { "filename": "test-doc.md" } }
-}
-```
+1. **App startup** — `SearchSetupService.setup_index()` checks if artifacts exist, builds them if missing, and bulk-indexes local docs.
+2. **Offline script** — `scripts/build_search_index.py` reads all `sagemaker-docs/`, chunks, embeds, builds indexes, and uploads to S3. Supports `--deploy-lambda` flag to also create/update the Lambda function.
 
 ## Hybrid Search
 
@@ -275,42 +100,50 @@ The search engine supports three modes:
 
 | Mode | Description |
 |------|-------------|
-| `hybrid` (default) | Combines BM25 text matching with neural vector search via the search pipeline |
-| `text` | BM25-only search on `filename` and `content` fields |
-| `vector` | Neural embedding search only on `content_embedding` field |
+| `hybrid` (default) | Combines BM25 text matching with FAISS vector search using weighted fusion |
+| `text` | BM25-only search on tokenized content |
+| `vector` | FAISS embedding similarity search only |
 
 ### How Hybrid Search Works
 
-1. A **BM25 query** (`multi_match` on `filename` + `content`) scores documents by text relevance.
-2. A **neural query** computes cosine/L2 similarity between the query embedding and `content_embedding`.
-3. The **search pipeline** normalises both score sets using `min_max` and combines them with `arithmetic_mean` using weights `[0.3, 0.7]` (BM25 / neural).
+1. A **BM25 query** scores documents by term-frequency relevance against the tokenized corpus.
+2. A **vector query** computes cosine similarity (inner product on L2-normalized vectors) between the query embedding and all indexed embeddings via FAISS.
+3. **Fusion**: Both score sets are min-max normalized to [0, 1], then combined with a weighted arithmetic mean using weights `[0.3, 0.7]` (BM25 / vector).
 
-**Key file**: `app/services/opensearch_service.py` — `search()`, `_build_search_body()`, `_build_search_params()`
+**Key file**: `lambda_search/handler.py` — `_hybrid_search()`, `_fuse_scores()`
 
-## Index Mappings
+## Index Fields
 
 | Field | Type | Purpose |
 |-------|------|---------|
-| `filename` | `keyword` | Exact-match filtering and deduplication |
-| `content` | `text` (standard analyzer) | BM25 text search |
-| `content_embedding` | `knn_vector` (1024 dims, FAISS, HNSW, L2) | Neural vector search |
-
-## Pipelines
-
-| Pipeline | Type | Purpose |
-|----------|------|---------|
-| `sagemaker-docs-ingest-pipeline` | Ingest | Auto-embeds `content` → `content_embedding` using Titan V2 via ML Connector |
-| `sagemaker-docs-search-pipeline` | Search | Normalises and combines BM25 + neural scores |
-
-Pipeline names must match the constants in `app/services/opensearch_service.py`.
+| `doc_id` | UUID string | Unique chunk identifier |
+| `filename` | string | Source document filename (for dedup and filtering) |
+| `content` | string | Chunk text content (used for BM25 and display) |
+| embedding | float32 vector (1024 dims) | FAISS vector for similarity search |
 
 ## Deduplication
 
-Before indexing a document, `document_exists()` checks whether the filename already has chunks in the index. If it does, the indexing is skipped silently. This makes all index operations idempotent. The check works correctly during parallel bulk indexing — each document's existence check runs independently via `asyncio.to_thread()`.
+Before indexing a document, `document_exists()` checks whether the filename already has chunks in the corpus. If it does, the indexing is skipped silently. This makes all index operations idempotent. The check works correctly during parallel bulk indexing — each document's existence check runs independently via `asyncio.to_thread()`.
 
-**Key file**: `app/services/opensearch_service.py` — `document_exists()`, `index_document()`, `bulk_index_documents()`
+**Key file**: `app/services/search_service.py` — `document_exists()`, `index_document()`, `bulk_index_documents()`
 
-## Notes
+## Infrastructure (Terraform)
 
-- The **connector IAM role** (`opensearch-bedrock-connector-role`) must have `bedrock:InvokeModel` permission on the Titan V2 model ARN and a trust policy allowing `aoss.amazonaws.com` to assume it.
-- Pipeline names and index name must match the constants in the application code and `OPENSEARCH_INDEX_NAME` in `.env`.
+The search infrastructure is defined as code in `infra/`:
+
+| File | Resources |
+|------|-----------|
+| `main.tf` | Terraform/provider config |
+| `variables.tf` | Configurable variables (region, names, weights, etc.) |
+| `s3.tf` | S3 bucket + versioning + encryption + public access block |
+| `iam.tf` | Lambda execution role + policies (S3, Bedrock, CloudWatch) |
+| `lambda.tf` | Lambda function + CloudWatch log group |
+| `outputs.tf` | Output values (ARNs, names) |
+
+Deploy with:
+
+```bash
+cd infra
+terraform init
+terraform apply -var="index_bucket_name=your-bucket-name"
+```

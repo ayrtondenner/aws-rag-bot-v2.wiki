@@ -2,7 +2,7 @@
 
 ## Overview
 
-This project includes an **MCP (Model Context Protocol) server** built with **FastMCP**. It exposes the same tool-style capabilities as the ADK agent, allowing MCP-compatible clients (such as Claude Desktop, Cursor, or other LLM tools) to interact with the project's S3, document, and OpenSearch functionality.
+This project includes an **MCP (Model Context Protocol) server** built with **FastMCP**. It exposes the same tool-style capabilities as the ADK agent, allowing MCP-compatible clients (such as Claude Desktop, Cursor, or other LLM tools) to interact with the project's S3, document, and search functionality.
 
 ## Architecture
 
@@ -14,11 +14,11 @@ mcp_server/
 ├── main.py              # Entry point: sets port 8002, runs streamable-http transport
 ├── s3_tools.py          # @mcp.resource decorators wrapping shared/s3_tools functions
 ├── document_tools.py    # @mcp.resource decorators wrapping shared/document_tools functions
-└── opensearch_tools.py  # @mcp.resource decorators wrapping shared/opensearch_tools functions
+└── search_tools.py      # @mcp.resource decorators wrapping shared/search_tools functions
 ```
 
 - Tool modules are **side-effect imports** — importing them registers `@mcp.resource` decorators on the shared `mcp` instance.
-- All tool implementations call the same functions in `shared/s3_tools.py`, `shared/document_tools.py`, and `shared/opensearch_tools.py`.
+- All tool implementations call the same functions in `shared/s3_tools.py`, `shared/document_tools.py`, and `shared/search_tools.py`.
 
 ## Available Tools (10 total)
 
@@ -37,15 +37,15 @@ mcp_server/
 | `list_local_sagemaker_docs` | List files in the local `sagemaker-docs/` folder |
 | `get_local_sagemaker_doc_content` | Read a local doc file's content by filename |
 
-### OpenSearch Tools
+### Search Tools
 
 | Tool | Description |
 |------|-------------|
-| `opensearch_query` | Search indexed documents (hybrid, text, or vector mode) |
-| `opensearch_index_document` | Index a single document (auto-chunks, skips duplicates) |
-| `opensearch_document_exists` | Check if a document filename is already indexed |
-| `opensearch_list_indexed_documents` | List all unique indexed document filenames |
-| `opensearch_get_index_stats` | Get index-level statistics (document count, status) |
+| `search_query` | Search indexed documents (hybrid, text, or vector mode) |
+| `search_index_document` | Index a single document (auto-chunks, skips duplicates) |
+| `search_document_exists` | Check if a document filename is already indexed |
+| `search_list_indexed_documents` | List all unique indexed document filenames |
+| `search_get_index_stats` | Get index-level statistics (document count, status) |
 
 ## Running the Server
 
@@ -63,7 +63,7 @@ http://127.0.0.1:8002/mcp
 
 S3 tools require `S3_BUCKET_NAME` (unless you pass `bucket_name` to tools that accept it) and AWS credentials via the usual AWS environment variables or config.
 
-OpenSearch tools require `OPENSEARCH_ENDPOINT` and `OPENSEARCH_INDEX_NAME`.
+Search tools require `SEARCH_LAMBDA_FUNCTION_NAME` and `SEARCH_INDEX_BUCKET`.
 
 See [AWS Technologies — Environment Variables](AWS-Technologies#environment-variables-reference) for the full list.
 

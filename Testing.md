@@ -10,9 +10,9 @@
 
 # Run specific test files
 .\.venv\Scripts\pytest.exe tests/services/test_s3_service.py -v
-.\.venv\Scripts\pytest.exe tests/services/test_opensearch_service.py -v
+.\.venv\Scripts\pytest.exe tests/services/test_search_service.py -v
 .\.venv\Scripts\pytest.exe tests/services/test_document_service.py -v
-.\.venv\Scripts\pytest.exe tests/routes/test_opensearch_routes.py -v
+.\.venv\Scripts\pytest.exe tests/routes/test_search_routes.py -v
 ```
 
 ### From Claude Code / automated tools (bash shell on Windows)
@@ -33,16 +33,16 @@ tests/
 ├── conftest.py                    # Shared fixtures (FastAPI test app, TestClient)
 ├── services/
 │   ├── test_s3_service.py         # S3 service tests (fake async client)
-│   ├── test_opensearch_service.py       # OpenSearch service tests (fake sync client)
-│   ├── test_opensearch_setup_service.py # OpenSearch setup service tests (stub pattern)
-│   ├── test_document_service.py         # Document service tests
-│   └── test_hello_world.py              # Basic sanity test
+│   ├── test_search_service.py          # Search service tests (fake Lambda client)
+│   ├── test_search_setup_service.py    # Search setup service tests (stub pattern)
+│   ├── test_document_service.py        # Document service tests
+│   └── test_hello_world.py             # Basic sanity test
 └── routes/
     ├── test_s3.py                 # S3 route tests
     ├── test_s3_routes.py          # Additional S3 route tests
     ├── test_document.py           # Document route tests
     ├── test_document_routes.py    # Additional document route tests
-    └── test_opensearch_routes.py  # OpenSearch route tests
+    └── test_search_routes.py      # Search route tests
 ```
 
 ## Service Tests (Fake Client Pattern)
@@ -86,11 +86,11 @@ assert fake.calls[-1][0] == "get_object"
 
 Full reference: `tests/services/test_s3_service.py`
 
-### OpenSearch Service
+### Search Service
 
-The OpenSearch service tests follow the same pattern but with a **sync fake client** (since `opensearch-py` is sync, wrapped with `asyncio.to_thread()`).
+The search service tests use a **FakeLambdaClient** that mimics `boto3.client("lambda")` with configurable `invoke()` responses. The fake returns JSON payloads matching the Lambda function's response format.
 
-Full reference: `tests/services/test_opensearch_service.py`
+Full reference: `tests/services/test_search_service.py`
 
 ## Route Tests (Stub Service Pattern)
 

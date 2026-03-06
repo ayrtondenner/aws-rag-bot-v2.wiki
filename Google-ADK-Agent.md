@@ -4,7 +4,7 @@
 
 This project includes an agent layer built with **Google Agent Development Kit (ADK)**. A root agent coordinates user requests by delegating to three specialised sub-agents, each with domain-specific tools.
 
-Agent tools are defined in shared modules (`shared/s3_tools.py`, `shared/document_tools.py`, `shared/opensearch_tools.py`) so they can be reused by both the ADK agent and the [MCP Server](MCP-Server).
+Agent tools are defined in shared modules (`shared/s3_tools.py`, `shared/document_tools.py`, `shared/search_tools.py`) so they can be reused by both the ADK agent and the [MCP Server](MCP-Server).
 
 ## Agent Architecture
 
@@ -14,15 +14,15 @@ graph TD
     Root["root_agent\n(coordinator)"]
     S3A["s3_agent\n3 tools + transfer"]
     DocA["document_agent\n2 tools + transfer"]
-    OSA["opensearch_agent\n5 tools + transfer"]
+    SearchA["search_agent\n5 tools + transfer"]
 
     User --> Root
     Root -->|S3 request| S3A
     Root -->|Local docs request| DocA
-    Root -->|Search/index request| OSA
+    Root -->|Search/index request| SearchA
     S3A -->|transfer_to_root| Root
     DocA -->|transfer_to_root| Root
-    OSA -->|transfer_to_root| Root
+    SearchA -->|transfer_to_root| Root
 ```
 
 ## Root Agent
@@ -30,7 +30,7 @@ graph TD
 The root agent is the main coordinator. It analyses user requests and delegates to the appropriate sub-agent. It does not have its own tools — it only routes.
 
 - **Model**: AWS Bedrock Claude Sonnet 4 via LiteLLM
-- **Sub-agents**: `s3_agent`, `document_agent`, `opensearch_agent`
+- **Sub-agents**: `s3_agent`, `document_agent`, `search_agent`
 
 **Key file**: `agent/agent_factory.py` — `build_root_agent()`
 
@@ -59,20 +59,20 @@ Handles local documentation operations — listing and reading files from the `s
 
 **Key files**: `agent/agent_factory.py` — `build_document_agent()`, `shared/document_tools.py`
 
-## OpenSearch Sub-Agent
+## Search Sub-Agent
 
-Handles search and index operations against the OpenSearch index.
+Handles search and index operations against the FAISS+BM25 search index via Lambda.
 
 | Tool | Description |
 |------|-------------|
-| `opensearch_query` | Search documents using hybrid (BM25 + neural), text-only, or vector-only strategies |
-| `opensearch_index_document` | Index a single document (auto-chunks, skips duplicates) |
-| `opensearch_document_exists` | Check whether a document filename is already indexed |
-| `opensearch_list_indexed_documents` | List all unique indexed document filenames |
-| `opensearch_get_index_stats` | Get index-level statistics (document count, status) |
+| `search_query` | Search documents using hybrid (BM25 + vector), text-only, or vector-only strategies |
+| `search_index_document` | Index a single document (auto-chunks, skips duplicates) |
+| `search_document_exists` | Check whether a document filename is already indexed |
+| `search_list_indexed_documents` | List all unique indexed document filenames |
+| `search_get_index_stats` | Get index-level statistics (document count, status) |
 | `transfer_to_root` | Transfer control back to the root agent |
 
-**Key files**: `agent/agent_factory.py` — `build_opensearch_agent()`, `shared/opensearch_tools.py`
+**Key files**: `agent/agent_factory.py` — `build_search_agent()`, `shared/search_tools.py`
 
 ## Shared Tools
 
@@ -82,7 +82,7 @@ Tool functions live in the `shared/` package and are used by both the ADK agent 
 |--------|---------|-------|
 | `shared/s3_tools.py` | `build_s3_tools()` | S3 bucket operations |
 | `shared/document_tools.py` | `build_document_tools()` | Local document operations |
-| `shared/opensearch_tools.py` | `build_opensearch_tools()` | OpenSearch search and index |
+| `shared/search_tools.py` | `build_search_tools()` | Search and index operations |
 
 The `shared/__init__.py` module also defines cross-cutting helpers like `transfer_to_root` and `DEFAULT_SAGEMAKER_DOCS_BUCKET_NAME`.
 
@@ -119,9 +119,6 @@ Agent: Hello! I can help with S3 operations (bucket exists, list files, fetch co
 
 User: Check if the bucket for sagemaker docs is created
 Agent: (delegates to s3_agent) The SageMaker docs bucket exists and is accessible.
-
-User: And what about the "opensearch-vectors" bucket? Was it created already?
-Agent: (s3_agent) The "opensearch-vectors" bucket does not exist or is not accessible.
 
 User: Ok, back to sagemaker bucket. How many texts do we have stored in it?
 Agent: (s3_agent) Lists objects and summarizes the count (example output: 336 markdown files under `sagemaker-docs/`).

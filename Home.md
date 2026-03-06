@@ -9,8 +9,8 @@ Welcome to the wiki for [aws-rag-bot-v2](https://github.com/ayrtondenner/aws-rag
 | Page | Description |
 |------|-------------|
 | [Architecture](Architecture) | System architecture, Mermaid diagrams, project structure, layered design, startup process |
-| [AWS Technologies](AWS-Technologies) | S3, Bedrock (Claude Sonnet 4 + Titan V2), OpenSearch Serverless, IAM, environment variables |
-| [RAG and OpenSearch](RAG-and-OpenSearch) | Hybrid search, chunking strategy, embedding, OpenSearch index setup, pipelines, deduplication |
+| [AWS Technologies](AWS-Technologies) | S3, Bedrock (Claude Sonnet 4 + Titan V2), Lambda (FAISS + BM25), IAM, environment variables |
+| [RAG and Search](RAG-and-OpenSearch) | Hybrid search, chunking strategy, embedding, search index architecture, Terraform infrastructure |
 | [Google ADK Agent](Google-ADK-Agent) | Root agent, sub-agents, tools, example conversations, running instructions |
 | [MCP Server](MCP-Server) | FastMCP protocol, 10 available tools, running instructions, client integration |
 | [API Routes](API-Routes) | Full FastAPI route documentation, Swagger UI, error handling |

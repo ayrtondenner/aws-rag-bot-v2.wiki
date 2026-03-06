@@ -2,23 +2,23 @@
 
 The FastAPI app exposes three route groups. Full interactive Swagger documentation is available at `/docs` when the server is running.
 
-## OpenSearch Routes
+## Search Routes
 
-Base path: `/opensearch`
+Base path: `/search`
 
 | Method | Path | Description | Query Params | Body |
 |--------|------|-------------|-------------|------|
-| POST | `/opensearch/index` | Index a single document (auto-chunks, skips if already indexed) | `chunk_size`, `chunk_overlap` | `{ "filename": "...", "content": "..." }` |
-| POST | `/opensearch/bulk-index` | Bulk-index multiple documents in parallel (skips already-indexed files) | — | `{ "documents": [...], "chunk_size": 500, "chunk_overlap": 50, "max_concurrency": 5 }` |
-| POST | `/opensearch/index-local-docs` | Index all local `sagemaker-docs/` files in parallel (idempotent) | `chunk_size`, `chunk_overlap`, `max_concurrency` | — |
-| POST | `/opensearch/search` | Search documents (hybrid, text, or vector) | — | `{ "query": "...", "size": 10, "search_type": "hybrid" }` |
-| GET | `/opensearch/index/stats` | Get index statistics (doc count, status) | — | — |
-| GET | `/opensearch/documents` | List all indexed document filenames | — | — |
-| GET | `/opensearch/document/exists` | Check if a document filename is indexed | `filename` (required) | — |
-| DELETE | `/opensearch/document/{doc_id}` | Delete a single document chunk by ID | — | — |
-| DELETE | `/opensearch/documents` | Delete all chunks for a filename | `filename` (required) | — |
+| POST | `/search/index` | Index a single document (auto-chunks, skips if already indexed) | `chunk_size`, `chunk_overlap` | `{ "filename": "...", "content": "..." }` |
+| POST | `/search/bulk-index` | Bulk-index multiple documents in parallel (skips already-indexed files) | — | `{ "documents": [...], "chunk_size": 500, "chunk_overlap": 50, "max_concurrency": 5 }` |
+| POST | `/search/index-local-docs` | Index all local `sagemaker-docs/` files in parallel (idempotent) | `chunk_size`, `chunk_overlap`, `max_concurrency` | — |
+| POST | `/search/search` | Search documents (hybrid, text, or vector) | — | `{ "query": "...", "size": 10, "search_type": "hybrid" }` |
+| GET | `/search/index/stats` | Get index statistics (doc count, status) | — | — |
+| GET | `/search/documents` | List all indexed document filenames | — | — |
+| GET | `/search/document/exists` | Check if a document filename is indexed | `filename` (required) | — |
+| DELETE | `/search/document/{doc_id}` | Delete a single document chunk by ID | — | — |
+| DELETE | `/search/documents` | Delete all chunks for a filename | `filename` (required) | — |
 
-**Key file**: `app/routes/opensearch.py`
+**Key file**: `app/routes/search.py`
 
 ## S3 Routes
 
@@ -61,7 +61,7 @@ Errors are handled centrally in `app/error_handlers.py`:
 | Exception | HTTP Status | Response |
 |-----------|-------------|----------|
 | `S3ServiceError` | 502 Bad Gateway | `{"detail": "..."}` |
-| `OpenSearchServiceError` | 502 Bad Gateway | `{"detail": "..."}` |
+| `SearchServiceError` | 502 Bad Gateway | `{"detail": "..."}` |
 | `ValueError` (in routes) | 400 Bad Request | `{"detail": "..."}` |
 | `FileNotFoundError` (in routes) | 404 Not Found | `{"detail": "..."}` |
 

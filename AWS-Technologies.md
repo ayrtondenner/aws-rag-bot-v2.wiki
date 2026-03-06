@@ -4,11 +4,12 @@ This project relies on several AWS managed services for storage, inference, sear
 
 ## Amazon S3
 
-**Purpose**: Document storage for the SageMaker documentation corpus.
+**Purpose**: Document storage for the SageMaker documentation corpus and search index artifacts.
 
 - Async client via **aioboto3** (non-blocking I/O)
 - Auto-provisioned at startup by `S3SetupService` (idempotent, creates bucket if absent)
 - Supports listing, uploading, and fetching object content
+- Also stores FAISS/BM25 index artifacts (`faiss.index`, `corpus.pkl`, `bm25.pkl`)
 - Config: `S3Config` frozen dataclass loaded from env vars
 
 **Key files**: `app/services/s3_service.py`, `app/services/setup/s3_setup_service.py`, `app/services/config/__init__.py`
@@ -31,34 +32,32 @@ This project relies on several AWS managed services for storage, inference, sear
 Two embedding paths are available:
 
 1. **Client-side** — `DocumentService.embed_text()` uses LangChain's `BedrockEmbeddings` wrapper to call Titan V2 directly from the application.
-2. **Server-side** — An OpenSearch **ML Connector** invokes Titan V2 automatically during document ingestion via the ingest pipeline.
+2. **Lambda-side** — The search Lambda function calls Bedrock Titan V2 directly when indexing documents and generating query embeddings.
 
 - Model: `amazon.titan-embed-text-v2:0`
 - Embedding dimensions: 1024 (configurable via `BEDROCK_EMBEDDING_DIM`)
 
-**Key files**: `app/services/document_service.py`, `docs/opensearch_index_setup.md`
+**Key files**: `app/services/document_service.py`, `lambda_search/handler.py`
 
-## Amazon OpenSearch Serverless
+## AWS Lambda — Search Function
 
-**Purpose**: Hybrid search index combining BM25 text matching and neural vector search.
+**Purpose**: Hybrid search engine combining FAISS vector search and BM25 lexical search.
 
-- Sync `opensearch-py` client wrapped with `asyncio.to_thread()` for async compatibility
-- **AWS SigV4 authentication** via `requests-aws4auth` + `boto3` session credentials
-- Service name: `aoss` (OpenSearch Serverless)
-- Configurable timeout via `OPENSEARCH_TIMEOUT_SECONDS` (default 30s)
+- Function name: configurable via `SEARCH_LAMBDA_FUNCTION_NAME` (default: `ragbot-search`)
+- Runtime: Python 3.11, 512 MB memory, 30s timeout
+- Invoked via `boto3.client("lambda").invoke()` wrapped in `asyncio.to_thread()`
+- Loads FAISS/BM25 artifacts from S3 (cached in `/tmp/` for warm invocations)
+- Supports actions: `search`, `index_documents`, `document_exists`, `list_documents`, `delete_document`, `delete_by_filename`, `get_stats`
+- Hybrid fusion: min-max normalization + weighted arithmetic mean (0.3 BM25 + 0.7 vector)
 
-**Key files**: `app/services/opensearch_service.py`, `app/services/config/__init__.py`
-
-See [RAG and OpenSearch](RAG-and-OpenSearch) for search pipelines, index mappings, and setup instructions.
+**Key files**: `lambda_search/handler.py`, `app/services/search_service.py`, `app/services/config/__init__.py`
 
 ## IAM
 
 **Purpose**: Service roles and credentials for AWS access.
 
-- **`opensearch-bedrock-connector-role`**: Allows OpenSearch Serverless to invoke Bedrock Titan Embed V2 via ML Connector. Requires:
-  - `bedrock:InvokeModel` permission on the Titan V2 foundation model ARN
-  - Trust policy allowing `aoss.amazonaws.com` to assume the role
-- **Standard AWS credentials**: Used by the application for S3 and OpenSearch access. Supported via:
+- **Lambda execution role** (`ragbot-search-execution-role`): Allows the search Lambda to access S3 (index artifacts), Bedrock (embeddings), and CloudWatch (logs). Managed via Terraform in `infra/iam.tf`.
+- **Standard AWS credentials**: Used by the application for S3 and Lambda access. Supported via:
   - Explicit keys: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`
   - Profile-based: `AWS_PROFILE`
   - Instance role / SSO
@@ -68,23 +67,24 @@ See [RAG and OpenSearch](RAG-and-OpenSearch) for search pipelines, index mapping
 | Library | Purpose |
 |---------|---------|
 | **aioboto3** | Async S3 operations (non-blocking I/O) |
-| **opensearch-py** | OpenSearch data-plane client (sync, wrapped with `asyncio.to_thread()`) |
-| **requests-aws4auth** | AWS SigV4 request signing for OpenSearch Serverless |
+| **boto3 / botocore** | AWS SDK — Lambda invoke, S3 operations, credential retrieval |
+| **faiss-cpu** | FAISS vector similarity search (used by Lambda and index builder) |
+| **rank-bm25** | BM25Okapi lexical search (used by Lambda and index builder) |
 | **langchain-aws** | LangChain integration for `BedrockEmbeddings` |
-| **boto3 / botocore** | AWS SDK (used internally by aioboto3 and for credential retrieval) |
 
 ## Environment Variables Reference
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `S3_BUCKET_NAME` | Yes | — | Default S3 bucket name |
-| `AWS_REGION` / `AWS_DEFAULT_REGION` | No | — | AWS region for S3 and fallback for OpenSearch |
+| `AWS_REGION` / `AWS_DEFAULT_REGION` | No | — | AWS region for S3 and Lambda |
 | `S3_ENDPOINT_URL` | No | — | Custom S3 endpoint (e.g. LocalStack) |
-| `OPENSEARCH_ENDPOINT` | Yes | — | OpenSearch Serverless collection endpoint URL |
-| `OPENSEARCH_INDEX_NAME` | Yes | — | OpenSearch index name |
-| `OPENSEARCH_REGION` | No | Falls back to `AWS_REGION` | Region for OpenSearch SigV4 signing |
-| `OPENSEARCH_SERVICE_NAME` | No | `aoss` | OpenSearch service name for SigV4 |
-| `OPENSEARCH_TIMEOUT_SECONDS` | No | `30` | OpenSearch client timeout |
+| `SEARCH_LAMBDA_FUNCTION_NAME` | Yes | `ragbot-search` | Lambda function name for search |
+| `SEARCH_INDEX_BUCKET` | Yes | — | S3 bucket for FAISS/BM25 index artifacts |
+| `SEARCH_INDEX_PREFIX` | No | `search-index/` | S3 key prefix for index artifacts |
+| `BM25_WEIGHT` | No | `0.3` | BM25 score weight in hybrid fusion |
+| `VECTOR_WEIGHT` | No | `0.7` | Vector score weight in hybrid fusion |
+| `SEARCH_LAMBDA_TIMEOUT_SECONDS` | No | `30` | Lambda invoke timeout |
 | `BEDROCK_EMBEDDING_MODEL_ID` | Yes | — | Titan Embed model ID (e.g. `amazon.titan-embed-text-v2:0`) |
 | `BEDROCK_EMBEDDING_DIM` | No | `1024` | Embedding vector dimensions |
 | `BEDROCK_INFERENCE_PROFILE_ID` | No | `global.anthropic.claude-sonnet-4-20250514-v1:0` | LLM inference profile for agent |
@@ -97,3 +97,9 @@ See [RAG and OpenSearch](RAG-and-OpenSearch) for search pipelines, index mapping
 | `AWS_PROFILE` | No | — | AWS named profile |
 
 *Either explicit keys, a profile, or an instance role must be available.
+
+## Infrastructure History
+
+This project originally used **Amazon OpenSearch Serverless** for hybrid search (BM25 + neural vector via ML Connector). While fully functional, OpenSearch Serverless had a significant cost problem: **~US$536/month idle** due to its minimum 2-OCU requirement.
+
+After evaluating alternatives (see [docs/opensearch-alternatives-comparison.md](../docs/opensearch-alternatives-comparison.md) and [PR #12](https://github.com/ayrtondenner/aws-rag-bot-v2/pull/12)), the project migrated to **Lambda + FAISS + BM25 + S3** — achieving the same hybrid search quality at **~US$0.05/month** (a 99.99% cost reduction). The Terraform infrastructure is defined in `infra/`.
